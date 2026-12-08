@@ -83,8 +83,22 @@ class WinterFeatAuditService:
                     payload_json TEXT NOT NULL,
                     prev_hash TEXT NOT NULL,
                     entry_hash TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    idempotency_key TEXT
                 )
+                """
+            )
+            # Lightweight migration for ledgers created before replay keys existed.
+            columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(winter_audit_ledger)")}
+            if "idempotency_key" not in columns:
+                conn.execute("ALTER TABLE winter_audit_ledger ADD COLUMN idempotency_key TEXT")
+            # Partial unique index: NULL keys (append-only lifecycle events) do
+            # not conflict; a replayed frame key maps to exactly one ledger row.
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_winter_audit_idempotency_key
+                ON winter_audit_ledger(idempotency_key)
+                WHERE idempotency_key IS NOT NULL
                 """
             )
 
@@ -116,6 +130,7 @@ class WinterFeatAuditService:
             prev_hash=str(row["prev_hash"]),
             entry_hash=str(row["entry_hash"]),
             created_at=str(row["created_at"]),
+            idempotency_key=(str(row["idempotency_key"]) if row["idempotency_key"] is not None else None),
         )
 
     def record_event(
@@ -128,13 +143,57 @@ class WinterFeatAuditService:
         wx_tier: str = "NONE",
         reason_codes: tuple[str, ...] | list[str] = (),
         payload: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> WinterAuditEntry:
+        entry, _inserted = self.record_event_once(
+            event_type=event_type,
+            dispatch_id=dispatch_id,
+            corridor_id=corridor_id,
+            contract_version=contract_version,
+            contract_hash=contract_hash,
+            wx_tier=wx_tier,
+            reason_codes=reason_codes,
+            payload=payload,
+            idempotency_key=idempotency_key,
+        )
+        return entry
+
+    def record_event_once(
+        self,
+        event_type: str,
+        dispatch_id: str,
+        corridor_id: str,
+        contract_version: int,
+        contract_hash: str,
+        wx_tier: str = "NONE",
+        reason_codes: tuple[str, ...] | list[str] = (),
+        payload: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[WinterAuditEntry, bool]:
+        """Append a ledger event.
+
+        When ``idempotency_key`` is provided and a row with that key already
+        exists, the original entry is returned with ``inserted=False`` and no
+        new chain link is written — retries of the same feature frame therefore
+        never duplicate the ledger.  A probe-recovery recompute uses a distinct
+        key namespace/event type so it is always recorded as its own entry.
+        """
         clean_reasons = tuple(str(r) for r in reason_codes)
         payload_json = json.dumps(payload or {}, sort_keys=True, ensure_ascii=False)
         created_at = datetime.now(timezone.utc).isoformat()
+        inserted = True
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if idempotency_key is not None:
+                    existing = conn.execute(
+                        "SELECT * FROM winter_audit_ledger WHERE idempotency_key = ?",
+                        (idempotency_key,),
+                    ).fetchone()
+                    if existing is not None:
+                        conn.execute("COMMIT")
+                        return self._row_to_entry(existing), False
+
                 head = conn.execute(
                     "SELECT entry_hash FROM winter_audit_ledger ORDER BY seq_id DESC LIMIT 1"
                 ).fetchone()
@@ -156,8 +215,8 @@ class WinterFeatAuditService:
                     INSERT INTO winter_audit_ledger (
                         event_type, dispatch_id, corridor_id, contract_version,
                         contract_hash, wx_tier, reason_codes_json, payload_json,
-                        prev_hash, entry_hash, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        prev_hash, entry_hash, created_at, idempotency_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         event_type,
@@ -171,6 +230,7 @@ class WinterFeatAuditService:
                         prev_hash,
                         entry_hash,
                         created_at,
+                        idempotency_key,
                     ),
                 )
                 seq_id = int(cur.lastrowid)
@@ -181,7 +241,7 @@ class WinterFeatAuditService:
                 raise
 
         self._summary_cache.clear()
-        return WinterAuditEntry(
+        entry = WinterAuditEntry(
             seq_id=seq_id,
             event_type=event_type,
             dispatch_id=dispatch_id,
@@ -194,7 +254,9 @@ class WinterFeatAuditService:
             prev_hash=prev_hash,
             entry_hash=entry_hash,
             created_at=created_at,
+            idempotency_key=idempotency_key,
         )
+        return entry, inserted
 
     def list_entries(self, limit: int = 100) -> tuple[WinterAuditEntry, ...]:
         with self._connect() as conn:

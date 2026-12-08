@@ -29,6 +29,7 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/audit/export", "description": "Atomically export audit ledger JSON via os.replace"},
     {"method": "POST", "path": "/api/probe/evaluate", "description": "Evaluate temporal leak counterfactuals, PSI drift, and outage coverage"},
     {"method": "POST", "path": "/api/features/frame", "description": "Build end-to-end point-in-time snowplow dispatch feature frames"},
+    {"method": "POST", "path": "/api/features/frame/recompute", "description": "Record a separate probe-recovery recompute frame with idempotent ledger key"},
 )
 
 
@@ -177,10 +178,29 @@ def make_request_handler(pipeline: SnowplowFeaturePipeline) -> type[BaseHTTPRequ
                     self._send_json(HTTPStatus.OK, report.to_dict())
                     return
                 if path == "/api/features/frame":
+                    recompute_reason = body.get("recompute_reason")
+                    if body.get("recompute") is True and not recompute_reason:
+                        recompute_reason = "ICE_PROBE_RECOVERY"
                     res = pipeline.build_feature_frames(
                         route_batches=body.get("route_batches", []),
                         stations=body.get("stations", []),
                         infer_ts=body.get("infer_ts", ""),
+                        pad_value=float(body.get("pad_value", 0.0)),
+                        recompute_reason=str(recompute_reason) if recompute_reason else None,
+                        probe_recovered_segments=body.get("probe_recovered_segments")
+                        or body.get("recovered_segments"),
+                        audit_event_type=body.get("audit_event_type"),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                    return
+                if path == "/api/features/frame/recompute":
+                    res = pipeline.recompute_feature_frame_after_probe_recovery(
+                        route_batches=body.get("route_batches", []),
+                        stations=body.get("stations", []),
+                        infer_ts=body.get("infer_ts", ""),
+                        recovered_segments=body.get("probe_recovered_segments")
+                        or body.get("recovered_segments"),
+                        reason=str(body.get("recompute_reason", "ICE_PROBE_RECOVERY")),
                         pad_value=float(body.get("pad_value", 0.0)),
                     )
                     self._send_json(HTTPStatus.OK, res)

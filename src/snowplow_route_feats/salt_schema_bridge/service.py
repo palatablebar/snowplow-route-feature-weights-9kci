@@ -190,6 +190,8 @@ class SaltSchemaBridgeService:
                         contract_hash=cached.contract_hash,
                         cache_hit=True,
                         notes=cached.notes,
+                        source_quantile_position_salt=cached.source_quantile_position_salt,
+                        source_quantile_position_ice=cached.source_quantile_position_ice,
                     )
                 )
                 continue
@@ -224,14 +226,17 @@ class SaltSchemaBridgeService:
             _, q_salt_src = _equi_freq_bin(salt_gm2, src_edges["salt_rate_gm2"])
             _, q_ice_src = _equi_freq_bin(ice_mm, src_edges["ice_film_mm"])
 
-            if src_gen == self._target_generation:
-                salt_bin, q_salt = _equi_freq_bin(salt_gm2, target_edges["salt_rate_gm2"])
-                ice_bin, q_ice = _equi_freq_bin(ice_mm, target_edges["ice_film_mm"])
-            else:
-                salt_bin = _project_bin_across_generations(q_salt_src, target_edges["salt_rate_gm2"])
-                ice_bin = _project_bin_across_generations(q_ice_src, target_edges["ice_film_mm"])
-                q_salt = q_salt_src
-                q_ice = q_ice_src
+            # Recommendation-facing bins are canonical: the physical value has
+            # already been converted to common units (g/m2, mm), so bin it with
+            # the active target-contract edges directly.  Routing the bin through
+            # the reporting vehicle generation's source edges (quantile
+            # projection) would make the same converted value land in different
+            # recommendation bins depending on whether the segment was collected
+            # by an old v1 truck or a new v3 truck.  The source-edge quantiles
+            # are retained only as bridge diagnostics.
+            salt_bin, q_salt = _equi_freq_bin(salt_gm2, target_edges["salt_rate_gm2"])
+            ice_bin, q_ice = _equi_freq_bin(ice_mm, target_edges["ice_film_mm"])
+            if src_gen != self._target_generation:
                 notes.append(f"CROSS_GEN_BRIDGED_{src_gen}_TO_{self._target_generation}")
 
             thermal_demand = ice_mm * (1.0 + max(0.0, -item.road_temp_c) * 0.12) * (1.0 - brine_pct * 0.004)
@@ -253,6 +258,8 @@ class SaltSchemaBridgeService:
                 contract_hash=self._contract_hash,
                 cache_hit=False,
                 notes=tuple(notes),
+                source_quantile_position_salt=q_salt_src,
+                source_quantile_position_ice=q_ice_src,
             )
             self._cache[cache_key] = feature
             bridged.append(feature)

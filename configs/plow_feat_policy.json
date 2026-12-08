@@ -7,6 +7,17 @@
   "temperature_scale": 1.35,
   "ood_energy_threshold": 6.5,
   "psi_alert_threshold": 0.25,
+  "ice_probe_weighting": {
+    "missing_reliability_floor": 0.35,
+    "missing_reliability_cap": 0.8,
+    "weather_confidence_weight": 0.6,
+    "cold_severity_weight": 0.4,
+    "cold_reference_c": 0.0,
+    "cold_severity_span_c": 30.0,
+    "weather_ice_risk_base_mm": 1.0,
+    "weather_ice_risk_mm_per_c": 0.15,
+    "weather_ice_risk_max_mm": 10.0
+  },
   "bin_edges": {
     "v1": {
       "salt_rate_gm2": [0.0, 12.0, 22.0, 35.0, 60.0],

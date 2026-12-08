@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .corridor_welford_stat import CorridorWelfordStatService
+from .frame_weighting import (
+    EVENT_FRAME_BUILT,
+    EVENT_PROBE_RECOVERY_RECOMPUTE,
+    IceProbeWeightPolicy,
+    evaluate_segment_weighting,
+    reliability_adjusted_logit,
+    REASON_ICE_PROBE_MISSING,
+)
 from .plow_batch_packer import PlowBatchPackerService, RoutePackInput
 from .plow_contract_vault import (
     ContractMutationReceipt,
@@ -68,6 +77,9 @@ class SnowplowFeaturePipeline:
         self.salt_bridge = SaltSchemaBridgeService(
             target_generation=str(self._policy.get("default_schema_generation", "v2")),
             bin_edges=self._policy.get("bin_edges"),
+        )
+        self.weight_policy = IceProbeWeightPolicy.from_mapping(
+            self._policy.get("ice_probe_weighting")
         )
         self.wx_fallback = WxOutageFallbackService(
             baselines=self._baselines.get("corridors", {}),
@@ -142,17 +154,78 @@ class SnowplowFeaturePipeline:
         assert active is not None
         return active
 
+    @staticmethod
+    def compute_frame_fingerprint(
+        route_batches: list[dict[str, Any]],
+        stations: list[dict[str, Any]],
+        infer_ts: str | float | int,
+        contract_version: int,
+        contract_hash: str,
+    ) -> str:
+        """Deterministic content fingerprint for one feature-frame request.
+
+        Identical frame inputs together with the active contract produce the
+        same fingerprint; the audit ledger uses it to make frame retries
+        idempotent.  Serving-only parameters such as ``pad_value`` are excluded.
+        """
+        canonical = json.dumps(
+            {
+                "infer_ts": infer_ts,
+                "route_batches": route_batches,
+                "stations": stations,
+                "contract_version": int(contract_version),
+                "contract_hash": contract_hash,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _resolve_frame_event_type(
+        recompute_reason: str | None,
+        audit_event_type: str | None,
+    ) -> str:
+        if audit_event_type:
+            return str(audit_event_type)
+        if recompute_reason:
+            tag = str(recompute_reason).strip().upper()
+            if any(token in tag for token in ("PROBE", "ICE", "RECOVER")):
+                return EVENT_PROBE_RECOVERY_RECOMPUTE
+            return f"FEATURE_FRAME_RECOMPUTE_{tag}"
+        return EVENT_FRAME_BUILT
+
     def build_feature_frames(
         self,
         route_batches: list[dict[str, Any]],
         stations: list[dict[str, Any]],
         infer_ts: str | float | int,
         pad_value: float = 0.0,
+        recompute_reason: str | None = None,
+        probe_recovered_segments: Sequence[str] | None = None,
+        audit_event_type: str | None = None,
     ) -> dict[str, Any]:
         active = self.get_active_contract()
+        frame_fingerprint = self.compute_frame_fingerprint(
+            route_batches, stations, infer_ts, active.version, active.config_hash
+        )
+        frame_id = frame_fingerprint[:16]
+        recovered_segments = tuple(
+            str(s).strip() for s in (probe_recovered_segments or ()) if str(s).strip()
+        )
+        event_type = self._resolve_frame_event_type(recompute_reason, audit_event_type)
+        is_recompute = event_type != EVENT_FRAME_BUILT or bool(recompute_reason)
+        recovered_digest = hashlib.sha256(
+            json.dumps(sorted(recovered_segments), sort_keys=True).encode("utf-8")
+        ).hexdigest()[:12]
+
         station_objs = [StationSnapshot.from_mapping(s) for s in stations]
         route_pack_inputs: list[RoutePackInput] = []
         route_details: list[dict[str, Any]] = []
+        weight_row_batches: list[list[dict[str, Any]]] = []
+        audit_receipts: list[dict[str, Any]] = []
 
         for batch in route_batches:
             dispatch_id = str(batch.get("dispatch_id", "DISP-UNKNOWN"))
@@ -206,8 +279,16 @@ class SnowplowFeaturePipeline:
 
             seg_vectors: list[tuple[float, ...]] = []
             seg_priorities: list[float] = []
-            for b_feat in bridge_res.items:
-                wx = wx_by_seg[b_feat.segment_id]
+            weight_rows: list[dict[str, Any]] = []
+            ice_missing_count = 0
+            for seg_idx, b_feat in enumerate(bridge_res.items):
+                # bridge inputs / wx queries / accepted records share order.
+                wx = wx_res.readings[seg_idx]
+                guard_rec = (
+                    guard_res.accepted[seg_idx]
+                    if seg_idx < len(guard_res.accepted)
+                    else None
+                )
                 z_row = z_by_seg.get(b_feat.segment_id, {})
                 vec = (
                     b_feat.salt_rate_gm2 / 50.0,
@@ -218,8 +299,59 @@ class SnowplowFeaturePipeline:
                     wx.calibrated_confidence,
                 )
                 seg_vectors.append(vec)
-                priority_logit = b_feat.ice_film_mm * 0.45 + max(0.0, -wx.road_temp_c) * 0.08
-                seg_priorities.append(priority_logit)
+                # Risk logit: canonical ice thickness + weather cold term.  It is
+                # identical for two segments whose converted thickness and road
+                # condition match, independent of the probe measurement mask.
+                risk_logit = b_feat.ice_film_mm * 0.45 + max(0.0, -wx.road_temp_c) * 0.08
+                weighting = evaluate_segment_weighting(
+                    ice_missing=bool(b_feat.ice_missing),
+                    road_temp_c=float(wx.road_temp_c),
+                    weather_confidence=float(wx.calibrated_confidence),
+                    weather_tier=wx.source_tier,
+                    policy=self.weight_policy,
+                )
+                # Fold the evidence reliability into the packer logit so the
+                # softmax attention weight is reliability-gated.
+                effective_logit = reliability_adjusted_logit(
+                    risk_logit, weighting.reliability, active.temperature_scale
+                )
+                seg_priorities.append(effective_logit)
+                if b_feat.ice_missing:
+                    ice_missing_count += 1
+                truck_id = (
+                    guard_rec.truck_id
+                    if guard_rec is not None and guard_rec.truck_id
+                    else str(batch.get("truck_id", ""))
+                )
+                weight_rows.append(
+                    {
+                        "segment_id": b_feat.segment_id,
+                        "truck_id": truck_id,
+                        "dispatch_id": dispatch_id,
+                        "corridor_id": corridor_id,
+                        "vehicle_schema_generation": source_gen,
+                        "recommendation_schema_generation": active.schema_generation,
+                        "salt_rate_gm2": round(b_feat.salt_rate_gm2, 6),
+                        "ice_film_mm": round(b_feat.ice_film_mm, 6),
+                        "salt_bin": b_feat.salt_bin,
+                        "ice_bin": b_feat.ice_bin,
+                        "salt_missing": bool(b_feat.salt_missing),
+                        "ice_missing": bool(b_feat.ice_missing),
+                        "weather_tier": wx.source_tier,
+                        "weather_station_id": wx.source_station_id,
+                        "road_temp_c": round(float(wx.road_temp_c), 4),
+                        "weather_confidence": round(float(wx.calibrated_confidence), 6),
+                        "cold_severity": round(weighting.cold_severity, 6),
+                        "weather_evidence_score": round(weighting.weather_evidence_score, 6),
+                        "weather_ice_risk_mm": round(weighting.weather_ice_risk_mm, 4),
+                        "measurement_reliability": round(weighting.reliability, 6),
+                        "risk_priority_logit": round(risk_logit, 6),
+                        "effective_priority_logit": round(effective_logit, 6),
+                        "weight": 0.0,
+                        "weight_basis": weighting.weight_basis,
+                        "reason_codes": list(weighting.reason_codes),
+                    }
+                )
 
             route_pack_inputs.append(
                 RoutePackInput(
@@ -228,31 +360,63 @@ class SnowplowFeaturePipeline:
                     segment_priorities=tuple(seg_priorities),
                 )
             )
+            weight_row_batches.append(weight_rows)
             tiers = [r.source_tier for r in wx_res.readings]
             dominant_tier = tiers[0] if tiers else "NONE"
             all_reasons = sorted(
                 {q.reason_code for q in guard_res.quarantined}
                 | {c for r in guard_res.accepted for c in r.reason_codes}
                 | {c for r in wx_res.readings for c in r.reason_codes}
+                | ({REASON_ICE_PROBE_MISSING} if ice_missing_count else set())
             )
-            self.feat_audit.record_event(
-                event_type="FEATURE_FRAME_BUILT",
+
+            idem_namespace = (
+                EVENT_PROBE_RECOVERY_RECOMPUTE if is_recompute else EVENT_FRAME_BUILT
+            )
+            idem_key = f"{idem_namespace}:{frame_fingerprint}:{dispatch_id}:{corridor_id}"
+            if is_recompute:
+                idem_key = (
+                    f"{idem_key}:{str(recompute_reason or event_type).strip().upper()}"
+                    f":{recovered_digest}"
+                )
+            audit_entry, audit_inserted = self.feat_audit.record_event_once(
+                event_type=event_type,
                 dispatch_id=dispatch_id,
                 corridor_id=corridor_id,
                 contract_version=active.version,
                 contract_hash=active.config_hash,
                 wx_tier=dominant_tier,
-                reason_codes=all_reasons,
+                reason_codes=list(all_reasons) + ([event_type] if is_recompute else []),
                 payload={
+                    "frame_id": frame_id,
+                    "frame_kind": event_type,
+                    "idempotency_key": idem_key,
+                    "audit_deduped": False,
+                    "recompute_reason": (str(recompute_reason) if recompute_reason else None),
+                    "probe_recovered_segments": list(recovered_segments),
                     "accepted_segments": len(guard_res.accepted),
                     "quarantined_segments": len(guard_res.quarantined),
                     "ood_rejections": wx_res.ood_rejection_count,
+                    "ice_missing_segments": ice_missing_count,
+                    "weighted_segments": len(weight_rows),
                 },
+                idempotency_key=idem_key,
             )
+            audit_receipt = {
+                "seq_id": audit_entry.seq_id,
+                "event_type": audit_entry.event_type,
+                "deduped": not audit_inserted,
+                "idempotency_key": idem_key,
+            }
+            audit_receipts.append(audit_receipt)
             route_details.append(
                 {
                     "dispatch_id": dispatch_id,
                     "corridor_id": corridor_id,
+                    "frame_id": frame_id,
+                    "audit_event": audit_receipt,
+                    "segment_weighting": weight_rows,
+                    "segment_weights": [],
                     "guard": guard_res.to_dict(),
                     "welford": welford_res.to_dict(),
                     "weather": wx_res.to_dict(),
@@ -266,13 +430,59 @@ class SnowplowFeaturePipeline:
             pad_value=pad_value,
             temperature=active.temperature_scale,
         )
+
+        # Publish the packer's reliability-gated softmax weights back onto the
+        # per-segment comparison rows (same ordering as accepted segments).
+        frame_segments: list[dict[str, Any]] = []
+        for b_idx, route_result in enumerate(packed.route_results):
+            rows = weight_row_batches[b_idx] if b_idx < len(weight_row_batches) else []
+            weights = route_result.attention_weights
+            plain_weights: list[float] = []
+            for i, row in enumerate(rows):
+                w = float(weights[i]) if i < len(weights) else 0.0
+                row["weight"] = round(w, 8)
+                plain_weights.append(row["weight"])
+            if b_idx < len(route_details):
+                route_details[b_idx]["segment_weights"] = plain_weights
+            frame_segments.extend(rows)
+
         return {
             "contract_version": active.version,
             "contract_hash": active.config_hash,
             "schema_generation": active.schema_generation,
+            "frame_id": frame_id,
+            "frame_kind": event_type,
             "packed_batch": packed.to_dict(),
+            "frame_segments": frame_segments,
+            "audit_events": audit_receipts,
             "routes": route_details,
         }
+
+    def recompute_feature_frame_after_probe_recovery(
+        self,
+        route_batches: list[dict[str, Any]],
+        stations: list[dict[str, Any]],
+        infer_ts: str | float | int,
+        recovered_segments: Sequence[str] | None = None,
+        reason: str = "ICE_PROBE_RECOVERY",
+        pad_value: float = 0.0,
+    ) -> dict[str, Any]:
+        """Rebuild a frame after an ice-film probe recovers.
+
+        The recompute is recorded under the distinct
+        ``ICE_PROBE_RECOVERY_RECOMPUTE`` ledger event with its own replay-key
+        namespace, so the recovery recomputation is never folded into the
+        original ``FEATURE_FRAME_BUILT`` link; retrying the same recompute is
+        still idempotent and writes no duplicate ledger rows.
+        """
+        return self.build_feature_frames(
+            route_batches=route_batches,
+            stations=stations,
+            infer_ts=infer_ts,
+            pad_value=pad_value,
+            recompute_reason=reason,
+            probe_recovered_segments=recovered_segments,
+        )
 
     def publish_contract(self, request: ContractPublishRequest) -> ContractMutationReceipt:
         receipt = self.contract_vault.publish_contract(request)

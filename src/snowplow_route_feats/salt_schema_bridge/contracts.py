@@ -68,6 +68,12 @@ class BridgedSaltFeature:
     contract_hash: str
     cache_hit: bool
     notes: tuple[str, ...]
+    #: Source-generation edge quantile positions retained as bridge diagnostics.
+    #: The recommendation-facing ``salt_bin``/``ice_bin`` are always computed on
+    #: the converted physical value against the active target contract edges, so
+    #: equal converted values never drift with the reporting vehicle generation.
+    source_quantile_position_salt: float | None = None
+    source_quantile_position_ice: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +87,16 @@ class BridgedSaltFeature:
             "ice_bin": self.ice_bin,
             "quantile_position_salt": round(self.quantile_position_salt, 6),
             "quantile_position_ice": round(self.quantile_position_ice, 6),
+            "source_quantile_position_salt": (
+                None
+                if self.source_quantile_position_salt is None
+                else round(self.source_quantile_position_salt, 6)
+            ),
+            "source_quantile_position_ice": (
+                None
+                if self.source_quantile_position_ice is None
+                else round(self.source_quantile_position_ice, 6)
+            ),
             "thermal_salt_demand": round(self.thermal_salt_demand, 6),
             "salt_missing": self.salt_missing,
             "ice_missing": self.ice_missing,

@@ -31,6 +31,15 @@ def _build_parser() -> argparse.ArgumentParser:
     frame_p.add_argument("--telemetry", required=True, help="Path to telemetry JSON file")
     frame_p.add_argument("--stations", required=True, help="Path to weather stations JSON file")
     frame_p.add_argument("--infer-ts", help="Override infer_ts ISO timestamp")
+    frame_p.add_argument(
+        "--recompute-reason",
+        help="Record the frame as a recompute (e.g. ICE_PROBE_RECOVERY)",
+    )
+    frame_p.add_argument(
+        "--probe-recovered",
+        default="",
+        help="Comma-separated segment ids whose ice probe recovered",
+    )
 
     contract_p = sub.add_parser("contract", help="Inspect or publish feature contracts")
     contract_sub = contract_p.add_subparsers(dest="contract_action", required=True)
@@ -85,10 +94,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         t_data = json.loads(Path(args.telemetry).read_text(encoding="utf-8"))
         w_data = json.loads(Path(args.stations).read_text(encoding="utf-8"))
         infer_ts = args.infer_ts or t_data.get("infer_ts", "2026-01-18T06:30:00+08:00")
+        recovered = [s.strip() for s in args.probe_recovered.split(",") if s.strip()]
         res = pipeline.build_feature_frames(
             route_batches=t_data.get("route_batches", []),
             stations=w_data.get("stations", []),
             infer_ts=infer_ts,
+            recompute_reason=args.recompute_reason,
+            probe_recovered_segments=recovered or None,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

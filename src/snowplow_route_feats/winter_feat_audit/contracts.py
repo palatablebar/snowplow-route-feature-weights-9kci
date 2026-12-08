@@ -21,6 +21,9 @@ class WinterAuditEntry:
     prev_hash: str
     entry_hash: str
     created_at: str
+    #: Deterministic replay key for idempotent frame retries; ``None`` for
+    #: append-only contract lifecycle events.
+    idempotency_key: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -35,6 +38,7 @@ class WinterAuditEntry:
             "prev_hash": self.prev_hash,
             "entry_hash": self.entry_hash,
             "created_at": self.created_at,
+            "idempotency_key": self.idempotency_key,
         }
 
 
