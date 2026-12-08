@@ -1,0 +1,57 @@
+{
+  "infer_ts": "2026-01-18T06:30:00+08:00",
+  "stations": [
+    {
+      "station_id": "WX-G6-102",
+      "corridor_id": "G6-JINGZANG",
+      "stake_km": 102.4,
+      "elevation_m": 1410.0,
+      "obs_ts": "2026-01-18T06:26:00+08:00",
+      "status": "ONLINE",
+      "air_temp_c": -13.8,
+      "road_temp_c": -15.4,
+      "humidity_pct": 68.0,
+      "wind_mps": 8.9,
+      "precip_mm_h": 2.4
+    },
+    {
+      "station_id": "WX-G6-107",
+      "corridor_id": "G6-JINGZANG",
+      "stake_km": 106.8,
+      "elevation_m": 1495.0,
+      "obs_ts": "2026-01-18T05:10:00+08:00",
+      "status": "COMM_TIMEOUT",
+      "air_temp_c": -14.1,
+      "road_temp_c": -15.9,
+      "humidity_pct": 66.0,
+      "wind_mps": 7.2,
+      "precip_mm_h": 1.8
+    },
+    {
+      "station_id": "WX-G11-318",
+      "corridor_id": "G11-HEDA",
+      "stake_km": 318.0,
+      "elevation_m": 820.0,
+      "obs_ts": "2026-01-18T06:28:00+08:00",
+      "status": "ONLINE",
+      "air_temp_c": 92.4,
+      "road_temp_c": -19.2,
+      "humidity_pct": 185.0,
+      "wind_mps": 120.5,
+      "precip_mm_h": 3.9
+    },
+    {
+      "station_id": "WX-G11-322",
+      "corridor_id": "G11-HEDA",
+      "stake_km": 321.5,
+      "elevation_m": 835.0,
+      "obs_ts": "2026-01-18T05:45:00+08:00",
+      "status": "OFFLINE",
+      "air_temp_c": -999.0,
+      "road_temp_c": -999.0,
+      "humidity_pct": -999.0,
+      "wind_mps": -999.0,
+      "precip_mm_h": -999.0
+    }
+  ]
+}

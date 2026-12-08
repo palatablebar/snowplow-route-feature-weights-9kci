@@ -1,0 +1,15 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snowplow_route_feats"
+version = "0.1.0"
+description = "Highway snowplow dispatch feature pipeline with schema version bridging, point-in-time cutoff, and multi-tier weather outage fallback"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

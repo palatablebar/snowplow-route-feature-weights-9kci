@@ -1,0 +1,102 @@
+{
+  "infer_ts": "2026-01-18T06:30:00+08:00",
+  "route_batches": [
+    {
+      "dispatch_id": "DISP-G6-001",
+      "corridor_id": "G6-JINGZANG",
+      "season_band": "deep_winter",
+      "schema_version": "v1",
+      "records": [
+        {
+          "truck_id": "PLOW-01",
+          "segment_id": "K102+400",
+          "stake_km": 102.4,
+          "obs_ts": "2026-01-18T06:24:00+08:00",
+          "seq_no": 101,
+          "salt_spread_val": 95.0,
+          "salt_unit": "kg/km",
+          "lane_width_m": 3.75,
+          "ice_thickness_val": 0.45,
+          "ice_unit": "cm",
+          "moisture_pct": 41.2,
+          "grade_pct": 3.4,
+          "elevation_m": 4200.0012,
+          "station_id": "WX-G6-102"
+        },
+        {
+          "truck_id": "PLOW-01",
+          "segment_id": "K106+800",
+          "stake_km": 106.8,
+          "obs_ts": "2026-01-17T22:27:00Z",
+          "seq_no": 102,
+          "salt_spread_val": -999.0,
+          "salt_unit": "kg/km",
+          "lane_width_m": 3.75,
+          "ice_thickness_val": "SENSOR_ERR",
+          "ice_unit": "cm",
+          "moisture_pct": 44.8,
+          "grade_pct": 4.1,
+          "elevation_m": 4200.0029,
+          "station_id": "WX-G6-107"
+        },
+        {
+          "truck_id": "PLOW-01",
+          "segment_id": "K110+200",
+          "stake_km": 110.2,
+          "obs_ts": "2026-01-18T07:15:00+08:00",
+          "seq_no": 109,
+          "salt_spread_val": 120.0,
+          "salt_unit": "kg/km",
+          "ice_thickness_val": 0.12,
+          "ice_unit": "cm",
+          "moisture_pct": 18.0,
+          "grade_pct": 2.1,
+          "elevation_m": 4200.0041,
+          "melt_feedback_2h": 0.92,
+          "post_plow_friction": 0.78,
+          "station_id": "WX-G6-110"
+        }
+      ]
+    },
+    {
+      "dispatch_id": "DISP-G11-002",
+      "corridor_id": "G11-HEDA",
+      "season_band": "deep_winter",
+      "schema_version": "v3",
+      "records": [
+        {
+          "truck_id": "PLOW-09",
+          "segment_id": "K318+000",
+          "stake_km": 318.0,
+          "obs_ts": "2026-01-18T06:28:30+08:00",
+          "seq_no": 205,
+          "salt_spread_val": 28.4,
+          "salt_unit": "g/m2",
+          "brine_prewet_pct": 22.0,
+          "ice_thickness_val": 5.6,
+          "ice_unit": "mm",
+          "moisture_pct": 62.0,
+          "grade_pct": 1.8,
+          "elevation_m": 1850.0,
+          "station_id": "WX-G11-318"
+        },
+        {
+          "truck_id": "PLOW-09",
+          "segment_id": "K321+500",
+          "stake_km": 321.5,
+          "obs_ts": "2026-01-18T06:29:10+08:00",
+          "seq_no": 206,
+          "salt_spread_val": 31.0,
+          "salt_unit": "g/m2",
+          "brine_prewet_pct": 24.5,
+          "ice_thickness_val": 6.4,
+          "ice_unit": "mm",
+          "moisture_pct": 62.0,
+          "grade_pct": 1.8,
+          "elevation_m": 1850.0,
+          "station_id": "WX-G11-322"
+        }
+      ]
+    }
+  ]
+}

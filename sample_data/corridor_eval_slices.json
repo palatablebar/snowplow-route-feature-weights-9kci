@@ -1,0 +1,28 @@
+{
+  "slices": [
+    {
+      "slice_id": "north_corridor_active",
+      "baseline_bins": [24, 38, 22, 11, 5],
+      "current_bins": [19, 34, 27, 13, 7],
+      "wx_tiers": ["LIVE_STATION", "NEIGHBOR_STAKE", "LIVE_STATION", "CORRIDOR_BASELINE"],
+      "ood_flags": [false, false, false, true],
+      "leak_violations": 0
+    },
+    {
+      "slice_id": "empty_reserve_ramp",
+      "baseline_bins": [],
+      "current_bins": [],
+      "wx_tiers": [],
+      "ood_flags": [],
+      "leak_violations": 0
+    },
+    {
+      "slice_id": "degraded_sensor_shift",
+      "baseline_bins": [40, 35, 15, 7, 3],
+      "current_bins": [8, 12, 25, 32, 23],
+      "wx_tiers": ["CORRIDOR_BASELINE", "CORRIDOR_BASELINE", "NEIGHBOR_STAKE"],
+      "ood_flags": [true, false, true],
+      "leak_violations": 1
+    }
+  ]
+}

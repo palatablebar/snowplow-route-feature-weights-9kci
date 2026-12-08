@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.git/
+.pytest_cache/
+test-artifacts/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

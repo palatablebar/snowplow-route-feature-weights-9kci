@@ -1,0 +1,40 @@
+{
+  "active_contract_version": 2,
+  "default_schema_generation": "v2",
+  "max_staleness_sec": 900,
+  "max_neighbor_km": 18.0,
+  "welford_eps": 1e-8,
+  "temperature_scale": 1.35,
+  "ood_energy_threshold": 6.5,
+  "psi_alert_threshold": 0.25,
+  "bin_edges": {
+    "v1": {
+      "salt_rate_gm2": [0.0, 12.0, 22.0, 35.0, 60.0],
+      "ice_film_mm": [0.0, 1.5, 4.0, 8.0, 18.0]
+    },
+    "v2": {
+      "salt_rate_gm2": [0.0, 10.0, 18.0, 28.0, 42.0, 65.0],
+      "ice_film_mm": [0.0, 1.0, 2.5, 5.0, 9.0, 20.0]
+    },
+    "v3": {
+      "salt_rate_gm2": [0.0, 8.0, 15.0, 24.0, 34.0, 48.0, 70.0],
+      "ice_film_mm": [0.0, 0.8, 2.0, 3.8, 6.5, 11.0, 24.0]
+    }
+  },
+  "default_operator_dag": {
+    "plow_stream_guard": [],
+    "salt_schema_bridge": ["plow_stream_guard"],
+    "corridor_welford_stat": ["plow_stream_guard"],
+    "wx_outage_fallback": ["corridor_welford_stat"],
+    "plow_batch_packer": ["salt_schema_bridge", "wx_outage_fallback"],
+    "winter_feat_audit": ["plow_batch_packer"],
+    "plow_leak_probe": ["winter_feat_audit"]
+  },
+  "physical_bounds": {
+    "air_temp_c": [-48.0, 42.0],
+    "road_temp_c": [-52.0, 55.0],
+    "humidity_pct": [4.0, 100.0],
+    "wind_mps": [0.0, 58.0],
+    "precip_mm_h": [0.0, 110.0]
+  }
+}

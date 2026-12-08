@@ -1,0 +1,19 @@
+services:
+  snowplow-route-feats:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "19418:8000"
+    environment:
+      SNOWPLOW_HOST: "0.0.0.0"
+      SNOWPLOW_PORT: "8000"
+      SNOWPLOW_DB_PATH: "/tmp/snowplow_route_feats.sqlite3"
+      SNOWPLOW_AUDIT_EXPORT_PATH: "/tmp/snowplow_audit_snapshot.json"
+      SNOWPLOW_POLICY_PATH: "/app/configs/plow_feat_policy.json"
+      SNOWPLOW_BASELINE_PATH: "/app/configs/corridor_baselines.json"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
